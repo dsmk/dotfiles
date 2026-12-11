@@ -2,48 +2,39 @@
 set -euo pipefail
 
 DRY_RUN=false
-if [[ ${1:-} == "-n" ]]; then
-    DRY_RUN=true
-fi
+[[ ${1:-} == "-n" ]] && DRY_RUN=true
 
-if [[ -z ${XDG_CURRENT_DESKTOP:-} || "$XDG_CURRENT_DESKTOP" != *KDE* ]]; then
+if [[ ${XDG_CURRENT_DESKTOP:-} != *KDE* ]]; then
     echo "Run this script from a KDE Plasma session." >&2
     exit 1
 fi
 
-for cmd in kwriteconfig6; do
-    command -v "$cmd" >/dev/null || {
-        echo "Required command not found: $cmd" >&2
-        exit 1
-    }
-done
+command -v kwriteconfig6 >/dev/null || {
+    echo "kwriteconfig6 is required." >&2
+    exit 1
+}
 
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
-KWINRC="$CONFIG_DIR/kwinrc"
-SHORTCUTS="$CONFIG_DIR/kglobalshortcutsrc"
-APPLETS="$CONFIG_DIR/plasma-org.kde.plasma.desktop-appletsrc"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+BIN_DIR="${HOME}/.local/bin"
 
-# Edit these IDs to match the .desktop files installed on your system.
-FIREFOX_ID="org.mozilla.firefox.desktop"
-KITTY_ID="kitty.desktop"
-TEAMS_ID="com.github.IsmaelMartinez.teams_for_linux.desktop"
-SLACK_ID="com.slack.Slack.desktop"
-CHROME_ID="com.google.Chrome.desktop"
+# Edit these if your commands live elsewhere.
+KITTY="$(command -v kitty || true)"
+TOOLBOX="$(command -v toolbox || true)"
+VSCODE_PICKER="${BIN_DIR}/vscode-kitty"
 
-# These are pinned in this order; Super+1 through Super+5 activate them.
-FAVORITES=(
-    "$FIREFOX_ID"
-    "$KITTY_ID"
-    "$TEAMS_ID"
-    "$SLACK_ID"
-    "$CHROME_ID"
-)
-
-backup_config() {
-    local file=$1
-    if [[ "$DRY_RUN" == false && -f "$file" ]]; then
-        cp -a "$file" "$file.bak.$(date +%Y%m%d-%H%M%S)"
-    fi
+[[ -n "$KITTY" ]] || {
+    echo "kitty was not found in PATH." >&2
+    exit 1
+}
+[[ -n "$TOOLBOX" ]] || {
+    echo "toolbox was not found in PATH." >&2
+    exit 1
+}
+[[ -x "$VSCODE_PICKER" ]] || {
+    echo "Expected executable not found: $VSCODE_PICKER" >&2
+    echo "Set VSCODE_PICKER in this script to your project-picker command." >&2
+    exit 1
 }
 
 write_config() {
@@ -55,88 +46,78 @@ write_config() {
     fi
 }
 
-backup_config "$KWINRC"
-backup_config "$SHORTCUTS"
-backup_config "$APPLETS"
-
-# Use ten fixed virtual desktops.
-write_config "$KWINRC" "Desktops" "Number" "10"
-write_config "$KWINRC" "Desktops" "Rows" "1"
-
-# Workspace switching and moving shortcuts.
-# Note: the attached script's actual bindings are Super+Shift and Super+Alt,
-# despite its comment saying Ctrl+Alt.
-for n in {1..9}; do
-    write_config "$SHORTCUTS" "kwin" "Switch to Desktop $n" \
-        "Meta+Shift+$n,Meta+Shift+$n,Switch to Desktop $n"
-    write_config "$SHORTCUTS" "kwin" "Window to Desktop $n" \
-        "Meta+Alt+$n,Meta+Alt+$n,Window to Desktop $n"
-done
-
-write_config "$SHORTCUTS" "kwin" "Switch to Desktop 10" \
-    "Meta+Shift+0,Meta+Shift+0,Switch to Desktop 10"
-write_config "$SHORTCUTS" "kwin" "Window to Desktop 10" \
-    "Meta+Alt+0,Meta+Alt+0,Window to Desktop 10"
-
-# Basic keyboard tiling and window move/resize.
-write_config "$SHORTCUTS" "kwin" "Quick Tile Window to the Left" \
-    "Meta+Left,Meta+Left,Quick Tile Window to the Left"
-write_config "$SHORTCUTS" "kwin" "Quick Tile Window to the Right" \
-    "Meta+Right,Meta+Right,Quick Tile Window to the Right"
-write_config "$SHORTCUTS" "kwin" "Window Move" \
-    "Alt+F7,Alt+F7,Window Move"
-write_config "$SHORTCUTS" "kwin" "Window Resize" \
-    "Alt+F8,Alt+F8,Window Resize"
-
-# Super+1 through Super+5 activate the corresponding pinned task-manager entry.
-for n in {1..5}; do
-    action="activate task manager entry $n"
-    write_config "$SHORTCUTS" "plasmashell" "$action" \
-        "Meta+$n,Meta+$n,Activate Task Manager Entry $n"
-done
-
-# Update existing Task Manager applets so their pinned apps match FAVORITES.
-if [[ -f "$APPLETS" ]]; then
-    mapfile -t TASK_MANAGER_GROUPS < <(
-        python3 - "$APPLETS" <<'PY'
-import re
-import sys
-
-path = sys.argv[1]
-section = None
-
-with open(path, encoding="utf-8") as f:
-    for line in f:
-        line = line.strip()
-        match = re.fullmatch(r"\[(.*)\]", line)
-        if match:
-            section = match.group(1)
-        elif line == "plugin=org.kde.plasma.taskmanager" and section:
-            print(section + "][Configuration][General")
-PY
-    )
-
-    if ((${#TASK_MANAGER_GROUPS[@]})); then
-        launchers=""
-        for id in "${FAVORITES[@]}"; do
-            [[ -n "$launchers" ]] && launchers+=","
-            launchers+="applications:$id"
-        done
-
-        for group in "${TASK_MANAGER_GROUPS[@]}"; do
-            write_config "$APPLETS" "$group" "launchers" "$launchers"
-        done
+write_desktop_file() {
+    local path=$1 contents=$2
+    if [[ "$DRY_RUN" == true ]]; then
+        printf 'Would write %s\n' "$path"
     else
-        echo "No Task Manager applet found; pinned apps were not changed."
-        echo "Pin the apps to the Task Manager, then run this script again."
+        mkdir -p "$(dirname "$path")"
+        printf '%s\n' "$contents" > "$path"
+        chmod 0644 "$path"
     fi
-else
-    echo "Plasma applet config not found; pinned apps were not changed."
-fi
+}
+
+# Four named, fixed virtual desktops.
+write_config kwinrc Desktops Number 5
+write_config kwinrc Desktops Rows 1
+write_config kwinrc Desktops Name_1 Dev
+write_config kwinrc Desktops Name_2 Browsing
+write_config kwinrc Desktops Name_3 Communication
+write_config kwinrc Desktops Name_4 Mail
+write_config kwinrc Desktops Name_5 Emulation
+
+# Switch desktops with Meta+Alt+1..4.
+# Move the active window with Meta+Shift+Alt+1..4.
+for n in {1..5}; do
+    write_config kglobalshortcutsrc kwin "Switch to Desktop $n" \
+        "Meta+Alt+$n,Meta+Alt+$n,Switch to Desktop $n"
+    write_config kglobalshortcutsrc kwin "Window to Desktop $n" \
+        "Meta+Shift+Alt+$n,Meta+Shift+Alt+$n,Window to Desktop $n"
+done
+
+# Use KWin's built-in maximize action; Meta+M requires no function key.
+write_config kglobalshortcutsrc kwin "Maximize Window" \
+    "Meta+M,Meta+M,Maximize Window"
+
+# Three desktop launchers provide the commands and shortcut metadata.
+# The Python calculator is a normal floating Kitty window unless you tile it.
+write_desktop_file "$APP_DIR/vscode-project-picker.desktop" \
+"[Desktop Entry]
+Type=Application
+Name=VS Code project picker
+Exec=$VSCODE_PICKER
+Terminal=false
+X-KDE-GlobalAccel-ComponentName=VS Code project picker
+X-KDE-GlobalAccel-UniqueName=vscode-project-picker
+X-KDE-GlobalAccel-Shortcut=Meta+Shift+P"
+
+write_desktop_file "$APP_DIR/dev-toolbox-terminal.desktop" \
+"[Desktop Entry]
+Type=Application
+Name=Terminal in dev toolbox
+Exec=$KITTY -T DEV $TOOLBOX enter dev
+Terminal=false
+X-KDE-GlobalAccel-ComponentName=Dev toolbox terminal
+X-KDE-GlobalAccel-UniqueName=dev-toolbox-terminal
+X-KDE-GlobalAccel-Shortcut=Meta+Shift+T"
+
+write_desktop_file "$APP_DIR/python-calculator.desktop" \
+"[Desktop Entry]
+Type=Application
+Name=Python calculator
+Exec=$KITTY --class plasma-python-calc --title 'Python Calculator' --override initial_window_width=600 --override initial_window_height=400 python3 -q
+Terminal=false
+X-KDE-GlobalAccel-ComponentName=Python calculator
+X-KDE-GlobalAccel-UniqueName=python-calculator
+X-KDE-GlobalAccel-Shortcut=Meta+;"
 
 if [[ "$DRY_RUN" == true ]]; then
-    echo "Dry run complete. No files were changed."
+    echo "Dry run complete; no files were changed."
 else
-    echo "Configuration written. Log out and back in, or restart Plasma, to apply all changes."
-    echo "Backups of existing configuration files were created alongside the originals."
+    if command -v kbuildsycoca6 >/dev/null; then
+        kbuildsycoca6 --noincremental >/dev/null
+    fi
+    echo "Configuration written."
+    echo "Check System Settings → Keyboard → Shortcuts for conflicts."
+    echo "If the new shortcuts do not appear immediately, log out and back in."
 fi
