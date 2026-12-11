@@ -27,6 +27,7 @@ $time\
 [ ](fg:lavender)\
 $cmd_duration\
 $line_break\
+$mise\
 $character"""
 
 palette = 'catppuccin_mocha'
@@ -91,6 +92,14 @@ format = '[[ $symbol $branch ](fg:crust bg:yellow)]($style)'
 [git_status]
 style = "bg:yellow"
 format = '[[($all_status$ahead_behind )](fg:crust bg:yellow)]($style)'
+
+[mise]
+disabled = false
+format = 'on [$symbol$health]($style) '
+symbol = 'mise '
+style = 'bold purple'
+healthy_symbol = 'healthy'
+unhealthy_symbol = 'unhealthy'
 
 [nodejs]
 symbol = ""

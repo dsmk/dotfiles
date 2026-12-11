@@ -24,5 +24,8 @@ if [ -d ~/.bashrc.d ]; then
 fi
 unset rc
 
+# Initialize mise just in case
+eval "$(mise activate bash)"
+
 # Initialize starship
 eval "$(starship init bash)"
