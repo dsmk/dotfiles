@@ -186,3 +186,11 @@ ensure-projects dir="$HOME/projects":
          echo "==============="
        fi
     done
+
+waydroid-setup:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    sudo waydroid init -c https://ota.waydro.id/system -v https://ota.waydro.id/vendor -s GAPPS
+    waydroid prop set persist.waydroid.udev true
+    waydroid prop set persist.waydroid.uevent true
